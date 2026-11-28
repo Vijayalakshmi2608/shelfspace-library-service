@@ -1,6 +1,6 @@
 # ShelfSpace – Library Lending Service
 
-ShelfSpace is a small in-memory library lending service built as a Week 1 backend project. It models books, physical copies and loans, and keeps checkout and return rules in a service layer.
+ShelfSpace is a small in-memory library lending service built as a Week 1 backend project at my SkillMe Internship. It models books, physical copies and loans, and keeps checkout and return rules in a service layer.
 
 ## Features
 
