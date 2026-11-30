@@ -155,3 +155,64 @@ def test_invalid_checkout_request_returns_validation_error():
     response = client.post("/checkout", json={"isbn": "", "borrower_name": "Asha"})
 
     assert response.status_code == 422
+
+
+def test_sqlite_api_persists_loans_across_app_instances(tmp_path):
+    database_path = tmp_path / "api-persistence.sqlite3"
+    first_client = TestClient(
+        create_app(storage_backend="sqlite", database_path=str(database_path))
+    )
+    with first_client:
+        books = first_client.get("/books")
+        assert books.status_code == 200
+        assert len(books.json()) == 24
+
+        checkout = first_client.post(
+            "/checkout",
+            json={"isbn": "978-1593279288", "borrower_name": "Asha"},
+        )
+        assert checkout.status_code == 201
+        loan_id = checkout.json()["loan_id"]
+
+    second_client = TestClient(
+        create_app(storage_backend="sqlite", database_path=str(database_path))
+    )
+    with second_client:
+        loan = second_client.get(f"/loans/{loan_id}")
+        sold_out = second_client.post(
+            "/checkout",
+            json={"isbn": "978-1593279288", "borrower_name": "Ravi"},
+        )
+
+    assert loan.status_code == 200
+    assert loan.json()["borrower_name"] == "Asha"
+    assert sold_out.status_code == 409
+
+
+def test_stats_endpoint_reports_real_search_cache_counters():
+    client = TestClient(create_app(create_seeded_service()))
+
+    client.get("/books/search", params={"q": "python"})
+    client.get("/books/search", params={"q": "python"})
+    response = client.get("/stats")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "hits": 1,
+        "misses": 1,
+        "current_size": 1,
+        "max_size": 128,
+    }
+
+
+def test_default_api_configuration_creates_sqlite_database(monkeypatch, tmp_path):
+    database_path = tmp_path / "default.sqlite3"
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(database_path))
+    client = TestClient(create_app())
+
+    response = client.get("/books")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 24
+    assert database_path.exists()

@@ -1,4 +1,6 @@
-from typing import Dict, List, Optional
+from contextlib import contextmanager
+from threading import RLock
+from typing import Dict, Iterator, List, Optional
 
 from models import Book, Copy, Loan
 
@@ -9,24 +11,43 @@ class BookRepository:
     def __init__(self) -> None:
         self._books: Dict[str, Book] = {}
         self._copies: Dict[str, Copy] = {}
+        self._lock = RLock()
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        """Keep an in-memory checkout or return atomic within this process."""
+        with self._lock:
+            yield
 
     def add(self, book: Book) -> None:
-        self._books[book.isbn] = book
+        with self._lock:
+            self._books[book.isbn] = book
 
     def get(self, isbn: str) -> Optional[Book]:
-        return self._books.get(isbn)
+        with self._lock:
+            return self._books.get(isbn)
 
     def list(self) -> List[Book]:
-        return list(self._books.values())
+        with self._lock:
+            return list(self._books.values())
 
     def add_copy(self, copy: Copy) -> None:
-        self._copies[copy.copy_id] = copy
+        with self._lock:
+            self._copies[copy.copy_id] = copy
 
     def get_copy(self, copy_id: str) -> Optional[Copy]:
-        return self._copies.get(copy_id)
+        with self._lock:
+            return self._copies.get(copy_id)
 
     def list_copies(self) -> List[Copy]:
-        return list(self._copies.values())
+        with self._lock:
+            return list(self._copies.values())
+
+    def update_copy(self, copy: Copy) -> None:
+        with self._lock:
+            if copy.copy_id not in self._copies:
+                raise KeyError(f"Copy {copy.copy_id} was not found.")
+            self._copies[copy.copy_id] = copy
 
 
 class LoanRepository:
@@ -43,3 +64,8 @@ class LoanRepository:
 
     def list(self) -> List[Loan]:
         return list(self._loans.values())
+
+    def update(self, loan: Loan) -> None:
+        if loan.loan_id not in self._loans:
+            raise KeyError(f"Loan {loan.loan_id} was not found.")
+        self._loans[loan.loan_id] = loan

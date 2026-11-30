@@ -1,13 +1,16 @@
+import os
 from typing import List
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from cache import LRUCache
 from exceptions import LoanNotFoundError, NoCopyAvailableError
 from library_service import LibraryService
 from models import Book, Loan
-from seed_data import create_seeded_service
+from seed_data import seed_catalog
+from storage import create_repositories
 
 
 class CheckoutRequest(BaseModel):
@@ -34,6 +37,13 @@ class LoanResponse(BaseModel):
     returned: bool
 
 
+class CacheStatsResponse(BaseModel):
+    hits: int
+    misses: int
+    current_size: int
+    max_size: int
+
+
 def book_response(book: Book) -> BookResponse:
     return BookResponse(title=book.title, author=book.author, isbn=book.isbn)
 
@@ -49,13 +59,34 @@ def loan_response(loan: Loan) -> LoanResponse:
     )
 
 
-def create_app(service: LibraryService | None = None) -> FastAPI:
-    """Create an API instance; tests can supply an isolated service."""
-    library_service = service or create_seeded_service()
+def create_app(
+    service: LibraryService | None = None,
+    storage_backend: str | None = None,
+    database_path: str | None = None,
+    cache_size: int | None = None,
+) -> FastAPI:
+    """Create an API app; tests can inject a service or storage configuration."""
+    if service is None:
+        book_repository, loan_repository = create_repositories(
+            backend=storage_backend,
+            database_path=database_path,
+        )
+        seed_catalog(book_repository)
+        configured_cache_size = (
+            cache_size
+            if cache_size is not None
+            else int(os.getenv("SEARCH_CACHE_SIZE", "128"))
+        )
+        service = LibraryService(
+            book_repository,
+            loan_repository,
+            search_cache=LRUCache(max_size=configured_cache_size),
+        )
+
     application = FastAPI(
         title="ShelfSpace Library Lending Service",
-        description="A small in-memory library catalog, lending, and search API.",
-        version="2.0.0",
+        description="A persistent library catalog, lending, and search API.",
+        version="3.0.0",
         debug=False,
     )
 
@@ -79,27 +110,27 @@ def create_app(service: LibraryService | None = None) -> FastAPI:
 
     @application.get("/books", response_model=List[BookResponse])
     def list_books() -> List[BookResponse]:
-        return [book_response(book) for book in library_service.list_books()]
+        return [book_response(book) for book in service.list_books()]
 
     @application.post("/checkout", response_model=LoanResponse, status_code=201)
     def checkout(request: CheckoutRequest) -> LoanResponse:
-        loan = library_service.checkout(request.isbn, request.borrower_name)
+        loan = service.checkout(request.isbn, request.borrower_name)
         return loan_response(loan)
 
     @application.post("/return/{loan_id}", response_model=LoanResponse)
     def return_book(loan_id: str) -> LoanResponse:
-        library_service.return_copy(loan_id)
-        return loan_response(library_service.get_loan(loan_id))
+        service.return_copy(loan_id)
+        return loan_response(service.get_loan(loan_id))
 
     @application.get("/loans/{loan_id}", response_model=LoanResponse)
     def get_loan(loan_id: str) -> LoanResponse:
-        return loan_response(library_service.get_loan(loan_id))
+        return loan_response(service.get_loan(loan_id))
 
     @application.get("/books/search", response_model=List[SearchBookResponse])
     def search_books(
         q: str = Query(min_length=1, max_length=100, description="Search title or author")
     ) -> List[SearchBookResponse]:
-        results = library_service.search_books(q)
+        results = service.search_books(q)
         return [
             SearchBookResponse(
                 title=book.title,
@@ -109,6 +140,10 @@ def create_app(service: LibraryService | None = None) -> FastAPI:
             )
             for book, score in results
         ]
+
+    @application.get("/stats", response_model=CacheStatsResponse)
+    def cache_stats() -> CacheStatsResponse:
+        return CacheStatsResponse(**service.cache_stats())
 
     return application
 

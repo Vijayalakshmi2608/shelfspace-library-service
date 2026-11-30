@@ -36,9 +36,15 @@ def create_seeded_service() -> LibraryService:
     book_repository = BookRepository()
     loan_repository = LoanRepository()
 
+    seed_catalog(book_repository)
+    return LibraryService(book_repository, loan_repository)
+
+
+def seed_catalog(book_repository: BookRepository) -> None:
+    """Insert the demo catalog without resetting existing copy availability."""
     for index, (title, author, isbn) in enumerate(SEED_BOOKS, start=1):
         book = Book(title=title, author=author, isbn=isbn)
         book_repository.add(book)
-        book_repository.add_copy(Copy(copy_id=f"copy-{index:02d}", book=book))
-
-    return LibraryService(book_repository, loan_repository)
+        copy_id = f"copy-{index:02d}"
+        if book_repository.get_copy(copy_id) is None:
+            book_repository.add_copy(Copy(copy_id=copy_id, book=book))
