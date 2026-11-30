@@ -1,9 +1,9 @@
 from datetime import date, timedelta
 from uuid import uuid4
-from typing import List
+from typing import List, Tuple
 
 from exceptions import LoanNotFoundError, NoCopyAvailableError
-from models import Loan
+from models import Book, Loan
 from store import BookRepository, LoanRepository
 
 
@@ -44,6 +44,47 @@ class LibraryService:
 
         loan.returned = True
         loan.copy.is_available = True
+
+    def list_books(self) -> List[Book]:
+        """Return all books registered in the catalog."""
+        return self.book_repository.list()
+
+    def get_loan(self, loan_id: str) -> Loan:
+        """Return a loan by ID or raise the existing not-found exception."""
+        loan = self.loan_repository.get(loan_id)
+        if loan is None:
+            raise LoanNotFoundError(loan_id)
+        return loan
+
+    def search_books(self, query: str) -> List[Tuple[Book, int]]:
+        """Return up to ten books ranked by simple substring relevance."""
+        normalized_query = query.strip().casefold()
+        if not normalized_query:
+            return []
+
+        scored_books: List[Tuple[Book, int]] = []
+        for book in self.book_repository.list():
+            title = book.title.casefold()
+            author = book.author.casefold()
+            score = 0
+
+            if title == normalized_query:
+                score += 10
+            elif normalized_query in title:
+                score += 5
+
+            if normalized_query in author:
+                score += 3
+
+            if score > 0:
+                scored_books.append((book, score))
+
+        ranked_books = sorted(
+            scored_books,
+            key=lambda result: result[1],
+            reverse=True,
+        )
+        return ranked_books[:10]
 
     def list_overdue(self, today: date) -> List[Loan]:
         return [
