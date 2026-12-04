@@ -2,7 +2,8 @@ import os
 from pathlib import Path
 from typing import Tuple
 
-from sqlite_store import SQLiteDatabase, SqliteBookRepository, SqliteLoanRepository
+from database import SQLiteDatabase
+from sqlite_repositories import SqliteBookRepository, SqliteLoanRepository
 from store import BookRepository, LoanRepository
 
 

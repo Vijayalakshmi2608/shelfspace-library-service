@@ -37,13 +37,6 @@ class LoanResponse(BaseModel):
     returned: bool
 
 
-class CacheStatsResponse(BaseModel):
-    hits: int
-    misses: int
-    current_size: int
-    max_size: int
-
-
 def book_response(book: Book) -> BookResponse:
     return BookResponse(title=book.title, author=book.author, isbn=book.isbn)
 
@@ -140,10 +133,6 @@ def create_app(
             )
             for book, score in results
         ]
-
-    @application.get("/stats", response_model=CacheStatsResponse)
-    def cache_stats() -> CacheStatsResponse:
-        return CacheStatsResponse(**service.cache_stats())
 
     return application
 

@@ -20,13 +20,16 @@ shelfspace-library-service/  # repository root
 ├── library_service.py       # lending, search, persistence coordination
 ├── models.py                # Book, Copy, and Loan dataclasses
 ├── seed_data.py             # 24 demo books, seeded idempotently
-├── sqlite_store.py          # SQLite schema, connections, and repositories
+├── database.py              # SQLite schema, connections, and transactions
+├── sqlite_repositories.py   # SQLite book/copy and loan repositories
+├── sqlite_store.py          # backward-compatible imports
 ├── storage.py               # environment-based repository selection
 ├── store.py                 # in-memory repositories
 ├── tests/
-│   ├── test_api.py          # Week 2/3 API integration tests
+│   ├── test_api.py          # Week 2 API and SQLite integration tests
 │   ├── test_library_service.py  # Week 1 service tests
-│   └── test_persistence.py  # SQLite, cache, and concurrency tests
+│   ├── test_persistence.py  # SQLite persistence and concurrency tests
+│   └── test_cache.py        # LRU and cache-invalidation tests
 ├── README.md
 ├── requirements.txt
 ├── pytest.ini
@@ -78,7 +81,7 @@ Choose the in-memory repositories with `export STORAGE_BACKEND=memory`. Restarti
 
 ## Repository and database design
 
-`BookRepository` and `LoanRepository` remain the in-memory implementations used by tests. `SqliteBookRepository` and `SqliteLoanRepository` implement the same operations using a shared `SQLiteDatabase` object. Repository methods handle storage and retrieval; `LibraryService` still owns lending rules and search ranking. Each database operation opens and closes its own connection. Connections enable `PRAGMA foreign_keys = ON` and use the configured busy timeout.
+`BookRepository` and `LoanRepository` remain the in-memory implementations used by tests. `SqliteBookRepository` and `SqliteLoanRepository`, defined in `sqlite_repositories.py`, implement the same operations using the shared `SQLiteDatabase` connection manager in `database.py`. Repository methods handle storage and retrieval; `LibraryService` still owns lending rules and search ranking. Each database operation opens and closes its own connection. Connections enable `PRAGMA foreign_keys = ON` and use the configured busy timeout.
 
 The schema has three tables:
 
@@ -115,7 +118,7 @@ erDiagram
 
 Checkout runs inside a SQLite `BEGIN IMMEDIATE` transaction. SQLite obtains its write reservation before the service reads available copies; if two requests compete for the last copy, the second waits, then sees no available copy and receives `NoCopyAvailableError` (HTTP 409). The transaction includes marking the copy unavailable and inserting the loan, and rolls back if any step fails. Return updates the loan and copy in one transaction as well.
 
-Search uses a separate, thread-safe `LRUCache` backed by `collections.OrderedDict`. Queries are trimmed and case-folded before becoming cache keys. Cached results are deep-copied on both write and read so callers cannot mutate the stored results. On a cache miss, relevance remains: exact title +10, title substring +5 (not combined with the exact-title score), and author substring +3. Results are sorted high-to-low and limited to 10. Successful checkout and return clear cached searches; failed operations do not. `GET /stats` reports live cache hits, misses, current size, and maximum capacity.
+Search uses a separate, thread-safe `LRUCache` backed by `collections.OrderedDict`. Queries are trimmed and case-folded before becoming cache keys. Cached results are deep-copied on both write and read so callers cannot mutate the stored results. On a cache miss, relevance remains: exact title +10, title substring +5 (not combined with the exact-title score), and author substring +3. Results are sorted high-to-low and limited to 10. Successful checkout and return clear cached searches; failed operations do not. The cache tracks hits, misses, current size, and maximum capacity for internal inspection and tests.
 
 ## API endpoints
 
@@ -126,7 +129,6 @@ Search uses a separate, thread-safe `LRUCache` backed by `collections.OrderedDic
 | `GET` | `/books` | List all catalog books |
 | `GET` | `/loans/{loan_id}` | Retrieve loan details |
 | `GET` | `/books/search?q=python` | Search books by title or author relevance |
-| `GET` | `/stats` | Read actual search-cache counters and capacity |
 
 Unavailable copies return `409 Conflict`; unknown loans return `404 Not Found`; invalid request data returns `422 Unprocessable Entity`. Error responses use a readable `detail` field and do not expose tracebacks.
 
@@ -138,11 +140,10 @@ curl -X POST http://127.0.0.1:8000/checkout \
   -d '{"isbn":"978-1593279288","borrower_name":"Asha"}'
 ```
 
-Example search and cache statistics:
+Example search:
 
 ```bash
 curl 'http://127.0.0.1:8000/books/search?q=python'
-curl http://127.0.0.1:8000/stats
 ```
 
 ## Tests
@@ -153,4 +154,4 @@ Run all Week 1, Week 2, and Week 3 tests:
 pytest -v
 ```
 
-The API tests use FastAPI `TestClient`. Persistence tests use temporary file-based SQLite databases and verify reopening, cache behavior, sold-out handling, foreign keys, and two competing checkout threads. SQLite connections are operation-scoped and closed automatically; pytest removes each test's temporary directory.
+The API tests use FastAPI `TestClient`. Persistence and cache tests use temporary file-based SQLite databases and verify reopening, query avoidance, invalidation, sold-out handling, foreign keys, rollback, and two competing checkout threads. SQLite connections are operation-scoped and closed automatically; pytest removes each test's temporary directory.

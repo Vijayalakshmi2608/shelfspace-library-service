@@ -189,22 +189,6 @@ def test_sqlite_api_persists_loans_across_app_instances(tmp_path):
     assert sold_out.status_code == 409
 
 
-def test_stats_endpoint_reports_real_search_cache_counters():
-    client = TestClient(create_app(create_seeded_service()))
-
-    client.get("/books/search", params={"q": "python"})
-    client.get("/books/search", params={"q": "python"})
-    response = client.get("/stats")
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "hits": 1,
-        "misses": 1,
-        "current_size": 1,
-        "max_size": 128,
-    }
-
-
 def test_default_api_configuration_creates_sqlite_database(monkeypatch, tmp_path):
     database_path = tmp_path / "default.sqlite3"
     monkeypatch.delenv("STORAGE_BACKEND", raising=False)

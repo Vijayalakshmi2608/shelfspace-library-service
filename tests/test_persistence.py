@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 import sqlite3
 from threading import Barrier
 
@@ -7,8 +8,9 @@ import pytest
 from cache import LRUCache
 from exceptions import NoCopyAvailableError
 from library_service import LibraryService
-from models import Book, Copy
-from sqlite_store import SQLiteDatabase, SqliteBookRepository, SqliteLoanRepository
+from models import Book, Copy, Loan
+from database import SQLiteDatabase
+from sqlite_repositories import SqliteBookRepository, SqliteLoanRepository
 from storage import create_repositories
 
 
@@ -280,5 +282,47 @@ def test_sqlite_enforces_foreign_keys_and_creates_schema(tmp_path):
                     book=Book("Missing", "No Author", "missing-isbn"),
                 )
             )
+    finally:
+        database.close()
+
+
+def test_checkout_rolls_back_copy_update_when_loan_insert_fails(tmp_path, monkeypatch):
+    database, book_repository, loan_repository, service = make_sqlite_service(
+        tmp_path / "rollback.sqlite3"
+    )
+    book = add_python_book(book_repository)
+
+    def fail_loan_insert(loan):
+        raise sqlite3.IntegrityError("forced loan insert failure")
+
+    monkeypatch.setattr(loan_repository, "add", fail_loan_insert)
+    try:
+        with pytest.raises(sqlite3.IntegrityError, match="forced loan insert failure"):
+            service.checkout(book.isbn, "Asha")
+
+        assert book_repository.get_copy("copy-python-0").is_available is True
+        assert loan_repository.list() == []
+    finally:
+        database.close()
+
+
+def test_database_rejects_duplicate_active_loan_for_one_copy(tmp_path):
+    database, book_repository, loan_repository, service = make_sqlite_service(
+        tmp_path / "active-loan-constraint.sqlite3"
+    )
+    book = add_python_book(book_repository)
+    try:
+        first_loan = service.checkout(book.isbn, "Asha")
+        duplicate = Loan(
+            loan_id="duplicate-loan",
+            copy=first_loan.copy,
+            borrower_name="Ravi",
+            due_date=date.today(),
+        )
+
+        with pytest.raises(sqlite3.IntegrityError):
+            loan_repository.add(duplicate)
+
+        assert len(loan_repository.list()) == 1
     finally:
         database.close()
